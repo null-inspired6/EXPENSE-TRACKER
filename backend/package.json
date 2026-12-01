@@ -4,6 +4,8 @@
   "description": "Backend API for Personal Expense Tracker using Express and Mongoose",
   "main": "server.js",
   "scripts": {
+    "dev": "vite",
+    "build": "vite build",
     "start": "node server.js"
   },
   "dependencies": {
