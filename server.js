@@ -1,19 +1,37 @@
-const express = require("express");
-const mongoose = require("mongoose");
-const cors = require("cors");
-const dotenv = require("dotenv");
 
-// Load environment variables from .env file
+import express from "express";
+import mongoose from "mongoose";
+import cors from "cors";
+import dotenv from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+
+// Load environment variables
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 // Middleware
-app.use(cors());
+const allowedOrigins = process.env.FRONTEND_URL
+  ? process.env.FRONTEND_URL.split(",").map((url) => url.trim())
+  : true;
+
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 
-// Mongoose Schema and Model for Transactions
+// Serve Vite frontend if the dist folder exists
+const distPath = path.join(__dirname, "dist");
+
+if (existsSync(distPath)) {
+  app.use(express.static(distPath));
+}
+
+// Mongoose Schema
 const transactionSchema = new mongoose.Schema(
   {
     title: {
@@ -49,7 +67,7 @@ const transactionSchema = new mongoose.Schema(
 
 const Transaction = mongoose.model("Transaction", transactionSchema);
 
-// Shared helper to validate transaction request bodies for POST and PUT
+// Validate transaction data
 function validateTransactionData(body) {
   const { title, amount, type, category, date } = body || {};
 
@@ -58,6 +76,7 @@ function validateTransactionData(body) {
   }
 
   const parsedAmount = Number(amount);
+
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     return { error: "Amount must be a positive number greater than 0." };
   }
@@ -85,101 +104,167 @@ function validateTransactionData(body) {
   };
 }
 
-// Root test route
+// API health check
+app.get("/api/health", (req, res) => {
+  res.status(200).json({
+    message: "Expense Tracker API is running",
+    database:
+      mongoose.connection.readyState === 1 ? "Connected" : "Disconnected",
+  });
+});
+
+// Root route
 app.get("/", (req, res) => {
+  if (existsSync(path.join(distPath, "index.html"))) {
+    return res.sendFile(path.join(distPath, "index.html"));
+  }
+
   res.json({ message: "Personal Expense Tracker API is running" });
 });
 
-// GET /api/transactions - Fetch all transactions
+// GET: Fetch all transactions
 app.get("/api/transactions", async (req, res) => {
   try {
-    const transactions = await Transaction.find().sort({ date: -1, createdAt: -1 });
+    const transactions = await Transaction.find().sort({
+      date: -1,
+      createdAt: -1,
+    });
+
     res.status(200).json(transactions);
   } catch (error) {
-    res.status(500).json({ message: "Failed to fetch transactions.", error: error.message });
+    res.status(500).json({
+      message: "Failed to fetch transactions.",
+      error: error.message,
+    });
   }
 });
 
-// POST /api/transactions - Add a new transaction
+// POST: Add a transaction
 app.post("/api/transactions", async (req, res) => {
   try {
     const { error, data } = validateTransactionData(req.body);
+
     if (error) {
       return res.status(400).json({ message: error });
     }
 
     const createdTransaction = await Transaction.create(data);
+
     res.status(201).json(createdTransaction);
   } catch (error) {
-    res.status(500).json({ message: "Failed to add transaction.", error: error.message });
+    res.status(500).json({
+      message: "Failed to add transaction.",
+      error: error.message,
+    });
   }
 });
 
-// PUT /api/transactions/:id - Update an existing transaction
+// PUT: Update a transaction
 app.put("/api/transactions/:id", async (req, res) => {
   try {
     const { id } = req.params;
+
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: "Invalid transaction ID." });
+      return res.status(400).json({
+        message: "Invalid transaction ID.",
+      });
     }
 
     const { error, data } = validateTransactionData(req.body);
+
     if (error) {
       return res.status(400).json({ message: error });
     }
 
-    const updatedTransaction = await Transaction.findByIdAndUpdate(id, data, {
-      new: true,
-      runValidators: true,
-    });
+    const updatedTransaction = await Transaction.findByIdAndUpdate(
+      id,
+      data,
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!updatedTransaction) {
-      return res.status(404).json({ message: "Transaction not found." });
+      return res.status(404).json({
+        message: "Transaction not found.",
+      });
     }
 
     res.status(200).json(updatedTransaction);
   } catch (error) {
-    res.status(500).json({ message: "Failed to update transaction.", error: error.message });
+    res.status(500).json({
+      message: "Failed to update transaction.",
+      error: error.message,
+    });
   }
 });
 
-// DELETE /api/transactions/:id - Delete a transaction
+// DELETE: Delete a transaction
 app.delete("/api/transactions/:id", async (req, res) => {
   try {
     const { id } = req.params;
+
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: "Invalid transaction ID." });
+      return res.status(400).json({
+        message: "Invalid transaction ID.",
+      });
     }
 
     const deletedTransaction = await Transaction.findByIdAndDelete(id);
+
     if (!deletedTransaction) {
-      return res.status(404).json({ message: "Transaction not found." });
+      return res.status(404).json({
+        message: "Transaction not found.",
+      });
     }
 
-    res.status(200).json({ message: "Transaction deleted successfully." });
+    res.status(200).json({
+      message: "Transaction deleted successfully.",
+    });
   } catch (error) {
-    res.status(500).json({ message: "Failed to delete transaction.", error: error.message });
+    res.status(500).json({
+      message: "Failed to delete transaction.",
+      error: error.message,
+    });
   }
 });
 
-// Connect to MongoDB Atlas and start the Express server
+// SPA fallback for React/Vite routes
+app.get(/.*/, (req, res, next) => {
+  if (req.path.startsWith("/api/")) {
+    return res.status(404).json({
+      message: "API route not found.",
+    });
+  }
+
+  const indexPath = path.join(distPath, "index.html");
+
+  if (existsSync(indexPath)) {
+    return res.sendFile(indexPath);
+  }
+
+  next();
+});
+
+// Connect to MongoDB and start server
 async function startServer() {
   try {
     const mongoUri = process.env.MONGO_URI;
 
     if (!mongoUri || mongoUri.includes("<username>")) {
-      console.error("Error: Please set a valid MONGO_URI in backend/.env before starting the server.");
-      process.exit(1);
+      throw new Error("Please configure a valid MONGO_URI environment variable.");
     }
 
     await mongoose.connect(mongoUri);
+
     console.log("Connected to MongoDB Atlas");
 
-    app.listen(PORT, () => {
-      console.log(`Server is running on http://localhost:${PORT}`);
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Server running on port ${PORT}`);
     });
   } catch (error) {
-    console.error("MongoDB connection error:", error.message);
+    console.error("Server startup failed:", error.message);
     process.exit(1);
   }
 }
